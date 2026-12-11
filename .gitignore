@@ -1,0 +1,9 @@
+node_modules
+.env
+.DS_Store
+dist
+dist-electron
+dist-preview
+release
+.bolt
+subtitle-extractor.zip
