@@ -1,9 +1,12 @@
+.build
+.swiftpm
+release
 node_modules
-.env
 .DS_Store
+.env
+# leftovers of the earlier Electron version
 dist
 dist-electron
 dist-preview
-release
 .bolt
 subtitle-extractor.zip
