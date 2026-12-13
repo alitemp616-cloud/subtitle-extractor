@@ -1,6 +1,6 @@
 # Subtitle Extractor for macOS
 
-A native Mac app that reads **burned-in subtitles** (text that is part of the video picture) from YouTube videos or local MP4/MOV files and saves them as SRT or TXT. It uses Apple's built-in text recognition, so it also works on videos with no caption track.
+A Mac app that reads **burned-in subtitles** (text that is part of the video picture) from YouTube videos and saves them as SRT or TXT. The screens are React, shown in the Mac's own web view (no Electron); downloading and Apple's text recognition are Swift.
 
 ## Install
 
@@ -12,7 +12,7 @@ A native Mac app that reads **burned-in subtitles** (text that is part of the vi
 xattr -cr "/Applications/Subtitle Extractor.app"
 ```
 
-4. For YouTube links, install the downloader (local files don't need it):
+4. Install the YouTube downloader:
 
 ```bash
 brew install yt-dlp
@@ -20,7 +20,7 @@ brew install yt-dlp
 
 ## Use
 
-1. Paste a YouTube link and press **Analyze**, then **Start extraction**. Or open a video file.
+1. Paste a YouTube link and press **Analyze**, then **Start extraction**.
 2. Draw a box around the subtitles.
 3. Fix anything in the list, then **Export SRT** or **Export TXT**.
 
@@ -55,7 +55,7 @@ YouTube sign-in is off for agents unless they pass `youtube_browser` or you set 
 
 ## Build
 
-Needs Xcode (or its command line tools).
+Needs Xcode (or its command line tools) and Node.js.
 
 ```bash
 swift test
@@ -70,8 +70,9 @@ The DMG lands in `release/`.
 | Path | Contents |
 |------|----------|
 | `Sources/Core.swift` | Download, frame reading, OCR, grouping, export |
-| `Sources/*View.swift`, `Model.swift`, `App.swift` | The window |
+| `src/` | The screens (React) |
+| `Sources/App.swift`, `Bridge.swift` | The window, and the `window.api` calls the screens use |
 | `Sources/CLI.swift` | Command mode used by the agent server |
 | `mcp/` | Agent (MCP) server and its end-to-end test |
 
-The earlier Electron version is in the history under release `v1.0.0`.
+`npm run dev` shows the screens in a browser with sample data. The earlier Electron version is release `v1.0.0`.

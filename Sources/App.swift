@@ -1,4 +1,7 @@
+// The window: the React UI in src/ (built by Vite into Resources/web), shown in a system web view.
 import SwiftUI
+import UniformTypeIdentifiers
+import WebKit
 
 @main
 enum Main {
@@ -9,145 +12,67 @@ enum Main {
     }
 }
 
-extension Color {
-    static let amber = Color(red: 0xF5 / 255, green: 0xB8 / 255, blue: 0x3D / 255)
-    static let card = Color.white.opacity(0.05)
-    static let hairline = Color.white.opacity(0.1)
-}
-
 struct SubtitleApp: App {
-    @NSApplicationDelegateAdaptor(Delegate.self) private var delegate
-    @StateObject private var model = Model()
-    @StateObject private var history = History()
-
     var body: some Scene {
         Window("Subtitle Extractor", id: "main") {
-            RootView()
-                .environmentObject(model)
-                .environmentObject(history)
-                .tint(.amber)
+            WebUI()
+                // The UI leaves a 28 pt strip for the window buttons; this makes it drag the window.
+                .overlay(alignment: .top) { DragStrip().frame(height: 28) }
+                .ignoresSafeArea()
+                .frame(minWidth: 900, minHeight: 600)
                 .preferredColorScheme(.dark)
-                .frame(minWidth: 780, minHeight: 560)
         }
-        .defaultSize(width: 1000, height: 720)
-    }
-
-    final class Delegate: NSObject, NSApplicationDelegate {
-        func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1100, height: 750)
     }
 }
 
-private enum Page: String, CaseIterable, Identifiable {
-    case extract = "Extract", history = "History", settings = "Settings"
-    var id: Self { self }
-    var icon: String {
-        switch self {
-        case .extract: "captions.bubble"
-        case .history: "clock"
-        case .settings: "gearshape"
+private struct WebUI: NSViewRepresentable {
+    func makeCoordinator() -> Bridge { Bridge() }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let bridge = context.coordinator
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(WebFiles(), forURLScheme: "app")
+        config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "api")
+        config.userContentController.addUserScript(
+            WKUserScript(source: Bridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = bridge
+        web.underPageBackgroundColor = NSColor(white: 0.12, alpha: 1)
+        bridge.web = web
+        web.load(URLRequest(url: URL(string: "app://ui/index.html")!))
+        return web
+    }
+
+    func updateNSView(_ web: WKWebView, context: Context) {}
+}
+
+/// Serves the bundled web files; a custom scheme because module scripts don't load from file://.
+private final class WebFiles: NSObject, WKURLSchemeHandler {
+    private let root = Bundle.main.resourceURL!.appendingPathComponent("web").standardizedFileURL
+
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        let url = task.request.url!
+        let file = root.appendingPathComponent(url.path).standardizedFileURL
+        guard file.path.hasPrefix(root.path + "/"), let data = try? Data(contentsOf: file) else {
+            return task.didFailWithError(URLError(.fileDoesNotExist))
         }
+        let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": type])!)
+        task.didReceive(data)
+        task.didFinish()
     }
+
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
-struct RootView: View {
-    @State private var page = Page.extract
-
-    var body: some View {
-        NavigationSplitView {
-            List(Page.allCases, selection: Binding(get: { page }, set: { page = $0 ?? page })) { item in
-                Label(item.rawValue, systemImage: item.icon).tag(item)
-            }
-            .navigationSplitViewColumnWidth(200)
-        } detail: {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    switch page {
-                    case .extract: ExtractView()
-                    case .history: HistoryView()
-                    case .settings: SettingsView()
-                    }
-                }
-                .frame(maxWidth: 820, alignment: .leading)
-                .padding(28)
-                .frame(maxWidth: .infinity)
-            }
-        }
-    }
-}
-
-// MARK: - Shared pieces
-
-struct Card<Content: View>: View {
-    @ViewBuilder let content: Content
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) { content }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.card, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.hairline))
-    }
-}
-
-struct Heading: View {
-    let title: String
-    let detail: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.title.weight(.semibold))
-            Text(detail).foregroundStyle(.secondary)
+private struct DragStrip: NSViewRepresentable {
+    final class Strip: NSView {
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: event) }
         }
     }
-}
-
-struct PrimaryButton: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .fontWeight(.semibold)
-            .foregroundStyle(Color(red: 0.1, green: 0.08, blue: 0.03))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 7)
-            .background(Color.amber.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 8))
-            .opacity(enabled ? 1 : 0.4)
-    }
-}
-
-/// A row of choices. Used instead of a dropdown.
-struct Chips: View {
-    let options: [(value: String, label: String)]
-    @Binding var selection: String
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 8) {
-            ForEach(options, id: \.value) { option in
-                let selected = option.value == selection
-                Button { selection = option.value } label: {
-                    Text(option.label)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(selected ? Color.amber.opacity(0.16) : Color.card, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.amber : Color.hairline))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-    }
-}
-
-struct Notice: View {
-    let text: String
-    var good = false
-    var body: some View {
-        Card {
-            Label {
-                Text(text).textSelection(.enabled)
-            } icon: {
-                Image(systemName: good ? "checkmark.circle" : "exclamationmark.circle")
-                    .foregroundStyle(good ? .green : .red)
-            }
-        }
-    }
+    func makeNSView(context: Context) -> Strip { Strip() }
+    func updateNSView(_ view: Strip, context: Context) {}
 }

@@ -1,14 +1,17 @@
 #!/bin/sh
-# Builds "Subtitle Extractor.app" and the installer DMG into release/. Needs Xcode command line tools.
+# Builds "Subtitle Extractor.app" and the installer DMG into release/. Needs Xcode command line tools and Node.
 set -eu
 cd "$(dirname "$0")"
-VERSION=2.0.0
+VERSION=2.1.0
 APP="release/stage/Subtitle Extractor.app"
 
+[ -d node_modules ] || npm ci
+npm run build
 swift build -c release
 rm -rf release/stage
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" release/AppIcon.iconset
 cp .build/release/SubtitleExtractor "$APP/Contents/MacOS/"
+cp -R dist "$APP/Contents/Resources/web"
 
 for size in 16 32 128 256 512; do
   sips -z $size $size assets/icon.png --out "release/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
