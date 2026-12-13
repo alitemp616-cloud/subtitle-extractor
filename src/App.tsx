@@ -112,7 +112,7 @@ export default function App() {
                 Some dependencies missing
               </div>
             )}
-            v2.1.1
+            v2.1.2
           </div>
         </nav>
 

@@ -1017,20 +1017,4 @@ textarea.input {
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.65); /* dims everything outside the box */
   cursor: move;
 }
-.region-handle {
-  position: absolute;
-  width: 12px;
-  height: 12px;
-  background: var(--on-accent);
-  border: 2px solid var(--accent);
-  border-radius: 3px;
-  transform: translate(-50%, -50%);
-}
-.region-handle-nw { left: 0; top: 0; cursor: nwse-resize; }
-.region-handle-n { left: 50%; top: 0; cursor: ns-resize; }
-.region-handle-ne { left: 100%; top: 0; cursor: nesw-resize; }
-.region-handle-e { left: 100%; top: 50%; cursor: ew-resize; }
-.region-handle-se { left: 100%; top: 100%; cursor: nwse-resize; }
-.region-handle-s { left: 50%; top: 100%; cursor: ns-resize; }
-.region-handle-sw { left: 0; top: 100%; cursor: nesw-resize; }
-.region-handle-w { left: 0; top: 50%; cursor: ew-resize; }
+

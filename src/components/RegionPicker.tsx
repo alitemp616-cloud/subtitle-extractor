@@ -2,7 +2,6 @@ import React, { useRef, useState } from 'react';
 import { OcrRegion } from '../types';
 
 const MIN = 0.03; // smallest allowed rectangle, as a fraction of the frame
-const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -49,19 +48,12 @@ export default function RegionPicker({
         width: Math.abs(p.x - d.sx),
         height: Math.abs(p.y - d.sy),
       });
-    } else if (d.mode === 'move') {
+    } else {
       setRegion({
         ...o,
         x: clamp(o.x + p.x - d.sx, 0, 1 - o.width),
         y: clamp(o.y + p.y - d.sy, 0, 1 - o.height),
       });
-    } else {
-      let l = o.x, r = o.x + o.width, t = o.y, b = o.y + o.height;
-      if (d.mode.includes('w')) l = clamp(p.x, 0, r - MIN);
-      if (d.mode.includes('e')) r = clamp(p.x, l + MIN, 1);
-      if (d.mode.includes('n')) t = clamp(p.y, 0, b - MIN);
-      if (d.mode.includes('s')) b = clamp(p.y, t + MIN, 1);
-      setRegion({ x: l, y: t, width: r - l, height: b - t });
     }
   }
 
@@ -78,8 +70,8 @@ export default function RegionPicker({
     <div className="card fade-in">
       <div className="video-title">Select the subtitle area</div>
       <p className="text-sm text-tertiary" style={{ margin: '4px 0 12px' }}>
-        This is a frame from the middle of the video. Drag the box over where the subtitles appear, resize it with the
-        handles, or drag anywhere on the picture to draw a new one. Only the area inside the box is read.
+        This is a frame from the middle of the video. Drag on the picture to draw a box over the subtitles, or drag
+        inside the box to move it. Only the area inside the box is read.
       </p>
 
       <div
@@ -95,11 +87,7 @@ export default function RegionPicker({
           className="region-rect"
           style={{ left: pct(region.x), top: pct(region.y), width: pct(region.width), height: pct(region.height) }}
           onPointerDown={(e) => start(e, 'move')}
-        >
-          {HANDLES.map((h) => (
-            <div key={h} className={`region-handle region-handle-${h}`} onPointerDown={(e) => start(e, h)} />
-          ))}
-        </div>
+        />
       </div>
 
       <label className="text-sm mt-16" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
