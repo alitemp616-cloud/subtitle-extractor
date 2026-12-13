@@ -1,5 +1,19 @@
 import React, { useState } from 'react';
 import { AppSettings, DependencyCheckResult, OcrRegion, OCR_LANGUAGES } from '../types';
+import Select from '../components/Select';
+
+const BROWSERS = [
+  { value: 'chrome', label: 'Chrome' },
+  { value: 'safari', label: 'Safari' },
+  { value: 'firefox', label: 'Firefox' },
+  { value: 'brave', label: 'Brave' },
+  { value: 'edge', label: 'Edge' },
+  { value: '', label: 'None' },
+];
+const REGION_MODES = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'manual', label: 'Manual' },
+];
 
 export default function SettingsView({
   settings,
@@ -72,16 +86,13 @@ export default function SettingsView({
               <div className="setting-description">Language of the subtitles</div>
             </div>
             <div className="setting-control">
-              <select
-                className="input"
-                style={{ width: 200 }}
+              <Select
+                label="OCR language"
+                width={200}
                 value={local.ocrLanguage}
-                onChange={(e) => update('ocrLanguage', e.target.value)}
-              >
-                {OCR_LANGUAGES.map((lang) => (
-                  <option key={lang.code} value={lang.code}>{lang.label}</option>
-                ))}
-              </select>
+                options={OCR_LANGUAGES.map((l) => ({ value: l.code, label: l.label }))}
+                onChange={(v) => update('ocrLanguage', v)}
+              />
             </div>
           </div>
         </div>
@@ -95,19 +106,13 @@ export default function SettingsView({
               <div className="setting-description">YouTube blocks anonymous downloads with a "confirm you're not a bot" check. The app borrows the sign-in from this browser, on your Mac only. Chrome may ask for your Mac password the first time.</div>
             </div>
             <div className="setting-control">
-              <select
-                className="input"
-                style={{ width: 140 }}
+              <Select
+                label="Browser"
+                width={140}
                 value={local.youtubeBrowser}
-                onChange={(e) => update('youtubeBrowser', e.target.value)}
-              >
-                <option value="chrome">Chrome</option>
-                <option value="safari">Safari</option>
-                <option value="firefox">Firefox</option>
-                <option value="brave">Brave</option>
-                <option value="edge">Edge</option>
-                <option value="">None</option>
-              </select>
+                options={BROWSERS}
+                onChange={(v) => update('youtubeBrowser', v)}
+              />
             </div>
           </div>
         </div>
@@ -121,15 +126,13 @@ export default function SettingsView({
               <div className="setting-description">Auto detects text in the bottom 30% of the frame. Manual lets you specify a custom region.</div>
             </div>
             <div className="setting-control">
-              <select
-                className="input"
-                style={{ width: 140 }}
+              <Select
+                label="Detection mode"
+                width={140}
                 value={local.regionMode}
-                onChange={(e) => update('regionMode', e.target.value as 'auto' | 'manual')}
-              >
-                <option value="auto">Automatic</option>
-                <option value="manual">Manual</option>
-              </select>
+                options={REGION_MODES}
+                onChange={(v) => update('regionMode', v as 'auto' | 'manual')}
+              />
             </div>
           </div>
 
