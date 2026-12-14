@@ -37,4 +37,31 @@ final class CoreTests: XCTestCase {
     func testErrorMessageDoesNotCallEverythingAgeRestricted() {
         XCTAssertFalse(YouTube.message(for: "ERROR: odd message about language", browser: "").contains("age-restricted"))
     }
+
+    func testOnlyTheSubtitleLineSurvives() {
+        let logo = Line(text: "CHANNEL", confidence: 1, x: 0.9, y: 0.6, h: 0.1)
+        let banner = Line(text: "WWW.EXAMPLE.COM", confidence: 1, x: 0.5, y: 0.55, h: 0.1)
+        func subtitle(_ text: String, y: Double = 0.15) -> Line { Line(text: text, confidence: 1, x: 0.5, y: y, h: 0.12) }
+        let frames = [[subtitle("first line"), logo], [subtitle("second line"), banner, logo],
+                      [subtitle("third"), subtitle("two rows", y: 0.3)], [logo]]
+        let keep = Subtitles.subtitleFilter(frames, centre: 0.5)
+        XCTAssertEqual(frames.map { keep($0).map(\.text) },
+                       [["first line"], ["second line"], ["third", "two rows"], []])
+    }
+
+    func testCapsAndMisreadsAreCleaned() {
+        XCTAssertEqual(Subtitles.sentenceCase(Subtitles.fixEnglish("0 ALI, ALI'S FRIEND! I AM (HERE) FOR HUSSAIN")),
+                       "O Ali, Ali's friend! I am (here) for Hussain")
+        XCTAssertEqual(Subtitles.fixEnglish("| know God ts great, O All!"), "I know God is great, O Ali!")
+        XCTAssertEqual(Subtitles.fixEnglish("All of them"), "All of them")
+        XCTAssertFalse(Subtitles.isMostlyCaps(["Normal sentence with a WWW"]))
+    }
+
+    func testLookalikeVersesStaySeparate() {
+        let texts = ["The rescuer of prophets from adversities, is Murtaza", "The rescuer of prophets from adversities, is Murtaza",
+                     "The rescuer of Murtaza from adversities, is Fatima", "The rescuer of Murtaza from adversities, is Fatima"]
+        let readings = texts.enumerated().map { Reading(time: Double($0), text: $1, confidence: 100) }
+        XCTAssertEqual(Subtitles.group(readings, fps: 1).count, 2)
+        XCTAssertEqual(Subtitles.sentenceCase("HUSSAIN (A.S) ON JUDGEMENT DAY"), "Hussain (a.s) on Judgement Day")
+    }
 }

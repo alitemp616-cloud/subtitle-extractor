@@ -219,18 +219,42 @@ enum OCR {
         return context.createCGImage(image, from: image.extent)
     }
 
-    private static func read(_ image: CGImage, language: String) throws -> (text: String, confidence: Int) {
+    private static func read(_ image: CGImage, language: String) throws -> [Line] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = [language]
         request.usesLanguageCorrection = true
+        if language.hasPrefix("en") { request.customWords = Subtitles.names }
         try VNImageRequestHandler(cgImage: image).perform([request])
-        let lines = (request.results ?? [])
-            .sorted { $0.boundingBox.midY > $1.boundingBox.midY } // Vision's origin is bottom-left
-            .compactMap { $0.topCandidates(1).first }
-            .filter { $0.confidence >= 0.3 }
-        let text = lines.map(\.string).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        let confidence = lines.isEmpty ? 0 : lines.map { Double($0.confidence) }.reduce(0, +) / Double(lines.count)
+        return (request.results ?? []).compactMap { result in
+            guard let best = result.topCandidates(1).first, best.confidence >= 0.3 else { return nil }
+            let box = result.boundingBox
+            return Line(text: best.string, confidence: Double(best.confidence),
+                        x: box.midX, y: box.midY, h: box.height)
+        }
+    }
+
+    /// Every line of text in the searched area of one frame.
+    private static func lines(in frame: CGImage, region: Region, language: String, whiteText: Bool) throws -> [Line] {
+        try autoreleasepool {
+            let centre = (0.5 - region.x) / region.width
+            func hasCentred(_ lines: [Line]) -> Bool { lines.contains { abs($0.x - centre) < 0.15 } }
+            guard let image = prepare(frame, region: region, whiteOnly: false) else { return [] }
+            let plain = try read(image, language: language)
+            // The plain picture reads best; the white-only filter rescues lines lost in a busy background.
+            guard whiteText, !hasCentred(plain),
+                  let filtered = prepare(frame, region: region, whiteOnly: true) else { return plain }
+            let white = try read(filtered, language: language)
+            return hasCentred(white) || plain.isEmpty ? white : plain
+        }
+    }
+
+    /// The lines of one frame as a single subtitle, top line first.
+    private static func join(_ lines: [Line], language: String) -> (text: String, confidence: Int) {
+        var text = lines.sorted { $0.y > $1.y } // Vision's origin is bottom-left
+            .map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        if language.hasPrefix("en") { text = Subtitles.fixEnglish(text) }
+        let confidence = lines.isEmpty ? 0 : lines.map(\.confidence).reduce(0, +) / Double(lines.count)
         // shortcut: 4 letters minimum drops stray glyphs but also very short lines; revisit for CJK.
         let real = text.filter { $0.isLetter || $0.isNumber }.count >= 4
         return (real ? text : "", Int((confidence * 100).rounded()))
@@ -243,37 +267,69 @@ enum OCR {
             throw Failure("OCR language \"\(language)\" isn't supported. Choose one of: \(languages.joined(separator: ", "))")
         }
         let fps = min(max(fps, 1), 10)
+        let step = 1.0 / Double(fps)
         let (generator, seconds) = try await generator(video)
-        let times = stride(from: 0.0, to: seconds, by: 1.0 / Double(fps))
+        let times = stride(from: 0.0, to: seconds, by: step)
             .map { CMTime(seconds: $0, preferredTimescale: 600) }
-        var readings: [Reading] = []
-        readings.reserveCapacity(times.count)
+        var frames: [(time: Double, lines: [Line])] = []
+        frames.reserveCapacity(times.count)
 
         for await result in generator.images(for: times) {
             if Task.isCancelled {
                 generator.cancelAllCGImageGeneration()
                 throw CancellationError()
             }
-            var text = "", confidence = 0
+            var found: [Line] = []
             if let frame = try? result.image {
-                try autoreleasepool {
-                    // The plain picture reads best; the white-only filter rescues lines lost in a busy background.
-                    for whiteOnly in whiteText ? [false, true] : [false] where text.isEmpty {
-                        if let image = prepare(frame, region: region, whiteOnly: whiteOnly) {
-                            (text, confidence) = try read(image, language: language)
-                        }
-                    }
-                }
+                found = try lines(in: frame, region: region, language: language, whiteText: whiteText)
             }
-            readings.append(Reading(time: result.requestedTime.seconds, text: text, confidence: confidence))
-            progress(Double(readings.count) / Double(times.count) * 100,
-                     "Reading frame \(readings.count) of \(times.count)")
+            frames.append((result.requestedTime.seconds, found))
+            progress(Double(frames.count) / Double(times.count) * 85,
+                     "Reading frame \(frames.count) of \(times.count)")
         }
         try Task.checkCancellation()
 
-        let entries = Subtitles.group(readings, fps: fps)
+        let keep = Subtitles.subtitleFilter(frames.map(\.lines), centre: (0.5 - region.x) / region.width)
+        var entries = Subtitles.group(frames.map {
+            let (text, confidence) = join(keep($0.lines), language: language)
+            return Reading(time: $0.time, text: text, confidence: confidence)
+        }, fps: fps)
         if entries.isEmpty {
             throw Failure("No subtitle text was found. Check the subtitle area, the language, and the white-text option.")
+        }
+
+        // A sample can be up to one step late (or early), so look in between to find where each line really changes.
+        func shows(_ text: String, at time: Double) async throws -> Bool {
+            try Task.checkCancellation()
+            guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+            else { return false }
+            let found = keep(try lines(in: frame, region: region, language: language, whiteText: whiteText))
+            return Subtitles.similarity(join(found, language: language).text.lowercased(), text.lowercased()) >= 0.7
+        }
+        func edge(of text: String, seen: Double, notSeen: Double) async throws -> Double {
+            var seen = seen, notSeen = notSeen
+            for _ in 0..<2 {
+                let middle = (seen + notSeen) / 2
+                if try await shows(text, at: middle) { seen = middle } else { notSeen = middle }
+            }
+            return (seen + notSeen) / 2
+        }
+        for i in entries.indices {
+            let entry = entries[i]
+            if entry.start >= step {
+                entries[i].start = try await edge(of: entry.text, seen: entry.start, notSeen: entry.start - step)
+            }
+            if entry.end < seconds {
+                entries[i].end = try await edge(of: entry.text, seen: entry.end - step, notSeen: entry.end)
+            }
+            progress(85 + Double(i + 1) / Double(entries.count) * 15, "Fine-tuning timings")
+        }
+        for i in entries.indices.dropFirst() where entries[i].start < entries[i - 1].end {
+            entries[i].start = entries[i - 1].end
+        }
+
+        if Subtitles.isMostlyCaps(entries.map(\.text)) {
+            for i in entries.indices { entries[i].text = Subtitles.sentenceCase(entries[i].text) }
         }
         return entries
     }
@@ -306,8 +362,9 @@ enum Subtitles {
                 if let last = run.last, reading.time - last.time > 2 { close(at: last.time + frame) }
                 continue
             }
-            // Lenient: noise makes the same subtitle read a little differently from frame to frame.
-            if !run.isEmpty && similarity(normalize(best), normalize(reading.text)) < 0.7 {
+            // Noise makes the same subtitle read a little differently from frame to frame, but two verses
+            // can be three quarters identical, so only near-identical readings count as one line.
+            if !run.isEmpty && similarity(normalize(best), normalize(reading.text)) < 0.8 {
                 close(at: reading.time)
             }
             run.append(reading)
@@ -322,6 +379,13 @@ enum Subtitles {
         // Lines fading in or out read as half-words for a frame or two; real subtitles stay up longer.
         entries.removeAll { $0.end - $0.start < 0.6 }
         entries = entries.reduce(into: []) { merged, next in
+            // A garbled moment between two readings of one line belongs to that line.
+            if merged.count > 1, let junk = merged.last, junk.end - junk.start <= 1, next.start - junk.end <= 1,
+               similarity(normalize(merged[merged.count - 2].text), normalize(next.text)) >= 0.85 {
+                merged.removeLast()
+                merged[merged.count - 1].end = next.end
+                return
+            }
             guard let last = merged.last, next.start - last.end <= 1, isSameLine(last, next) else {
                 merged.append(next)
                 return

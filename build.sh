@@ -2,7 +2,7 @@
 # Builds "Subtitle Extractor.app" and the installer DMG into release/. Needs Xcode command line tools and Node.
 set -eu
 cd "$(dirname "$0")"
-VERSION=2.1.2
+VERSION=2.2.0
 APP="release/stage/Subtitle Extractor.app"
 
 [ -d node_modules ] || npm ci

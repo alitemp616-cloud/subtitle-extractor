@@ -70,6 +70,7 @@ The DMG lands in `release/`.
 | Path | Contents |
 |------|----------|
 | `Sources/Core.swift` | Download, frame reading, OCR, grouping, export |
+| `Sources/Cleanup.swift` | Drops credits and watermarks, fixes common misreads, turns ALL CAPS into sentences |
 | `src/` | The screens (React) |
 | `Sources/App.swift`, `Bridge.swift` | The window, and the `window.api` calls the screens use |
 | `Sources/CLI.swift` | Command mode used by the agent server |
