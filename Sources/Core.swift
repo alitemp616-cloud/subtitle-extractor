@@ -226,11 +226,21 @@ enum OCR {
         request.usesLanguageCorrection = true
         if language.hasPrefix("en") { request.customWords = Subtitles.names }
         try VNImageRequestHandler(cgImage: image).perform([request])
+        let english = language.hasPrefix("en")
+        var bitmap: Bitmap?
         return (request.results ?? []).compactMap { result in
             guard let best = result.topCandidates(1).first, best.confidence >= 0.3 else { return nil }
             let box = result.boundingBox
-            return Line(text: best.string, confidence: Double(best.confidence),
-                        x: box.midX, y: box.midY, h: box.height)
+            var line = Line(text: english ? Subtitles.fixEnglish(best.string) : best.string,
+                            confidence: Double(best.confidence), x: box.midX, y: box.midY, h: box.height)
+            if english && Subtitles.isMostlyCaps([line.text]) {
+                bitmap = bitmap ?? Bitmap(image)
+                let words = best.string.split(separator: " ").compactMap {
+                    try? best.boundingBox(for: $0.startIndex..<$0.endIndex)?.boundingBox
+                }
+                if let bitmap { line.tall = Capitals.tallInitials(line.text, in: bitmap, box: box, words: words) }
+            }
+            return line
         }
     }
 
@@ -250,14 +260,16 @@ enum OCR {
     }
 
     /// The lines of one frame as a single subtitle, top line first.
-    private static func join(_ lines: [Line], language: String) -> (text: String, confidence: Int) {
-        var text = lines.sorted { $0.y > $1.y } // Vision's origin is bottom-left
-            .map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        if language.hasPrefix("en") { text = Subtitles.fixEnglish(text) }
+    private static func join(_ lines: [Line]) -> (text: String, confidence: Int, tall: [Bool?]) {
+        let ordered = lines.sorted { $0.y > $1.y } // Vision's origin is bottom-left
+        let text = ordered.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let tall = ordered.flatMap { line in
+            line.tall.isEmpty ? [Bool?](repeating: nil, count: line.text.matches(of: Subtitles.word).count) : line.tall
+        }
         let confidence = lines.isEmpty ? 0 : lines.map(\.confidence).reduce(0, +) / Double(lines.count)
         // shortcut: 4 letters minimum drops stray glyphs but also very short lines; revisit for CJK.
         let real = text.filter { $0.isLetter || $0.isNumber }.count >= 4
-        return (real ? text : "", Int((confidence * 100).rounded()))
+        return (real ? text : "", Int((confidence * 100).rounded()), tall)
     }
 
     static func extract(_ video: URL, region: Region, language: String, fps: Int, whiteText: Bool,
@@ -290,8 +302,10 @@ enum OCR {
         try Task.checkCancellation()
 
         let keep = Subtitles.subtitleFilter(frames.map(\.lines), centre: (0.5 - region.x) / region.width)
+        var lettering: [String: [[Bool?]]] = [:] // wording -> which words had a tall initial, per frame
         var entries = Subtitles.group(frames.map {
-            let (text, confidence) = join(keep($0.lines), language: language)
+            let (text, confidence, tall) = join(keep($0.lines))
+            lettering[text.lowercased(), default: []].append(tall)
             return Reading(time: $0.time, text: text, confidence: confidence)
         }, fps: fps)
         if entries.isEmpty {
@@ -304,7 +318,7 @@ enum OCR {
             guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
             else { return false }
             let found = keep(try lines(in: frame, region: region, language: language, whiteText: whiteText))
-            return Subtitles.similarity(join(found, language: language).text.lowercased(), text.lowercased()) >= 0.7
+            return Subtitles.similarity(join(found).text.lowercased(), text.lowercased()) >= 0.7
         }
         func edge(of text: String, seen: Double, notSeen: Double) async throws -> Double {
             var seen = seen, notSeen = notSeen
@@ -329,7 +343,11 @@ enum OCR {
         }
 
         if Subtitles.isMostlyCaps(entries.map(\.text)) {
-            for i in entries.indices { entries[i].text = Subtitles.sentenceCase(entries[i].text) }
+            let tall = entries.map { Capitals.majority(lettering[$0.text.lowercased()] ?? []) }
+            let smallCaps = Capitals.isSmallCaps(tall.flatMap { $0 })
+            for i in entries.indices {
+                entries[i].text = Subtitles.sentenceCase(entries[i].text, tall: smallCaps ? tall[i] : [])
+            }
         }
         return entries
     }
@@ -368,10 +386,12 @@ enum Subtitles {
                 close(at: reading.time)
             }
             run.append(reading)
-            // Keep the reading seen most often; ties go to the most confident one.
+            // Keep the reading seen most often; ties go to the most confident, then the longest.
+            // Every tie needs a winner, or the same video gives different subtitles each run.
             let votes = Dictionary(grouping: run, by: \.text)
             best = votes.max {
-                ($0.value.count, $0.value.map(\.confidence).max() ?? 0) < ($1.value.count, $1.value.map(\.confidence).max() ?? 0)
+                ($0.value.count, $0.value.map(\.confidence).max() ?? 0, $0.key.count, $0.key)
+                    < ($1.value.count, $1.value.map(\.confidence).max() ?? 0, $1.key.count, $1.key)
             }?.key ?? reading.text
         }
         if let last = run.last { close(at: last.time + frame) }

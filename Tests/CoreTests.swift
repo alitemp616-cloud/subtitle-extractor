@@ -64,4 +64,28 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Subtitles.group(readings, fps: 1).count, 2)
         XCTAssertEqual(Subtitles.sentenceCase("HUSSAIN (A.S) ON JUDGEMENT DAY"), "Hussain (a.s) on Judgement Day")
     }
+
+    func testTallInitialsAreRead() {
+        // Stand-in letters on a shared baseline: "Ab cd", where only A is a full-height capital.
+        let context = CGContext(data: nil, width: 100, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        context.setFillColor(gray: 1, alpha: 1)
+        for (x, height) in [(5, 24), (15, 18), (35, 18), (45, 18)] {
+            context.fill(CGRect(x: x, y: 8, width: 8, height: height))
+        }
+        let tall = Capitals.tallInitials("AB CD", in: Bitmap(context.makeImage()!)!,
+                                         box: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                         words: [CGRect(x: 0.05, y: 0, width: 0.18, height: 1),
+                                                 CGRect(x: 0.35, y: 0, width: 0.18, height: 1)])
+        XCTAssertEqual(tall, [true, false])
+        XCTAssertEqual(Subtitles.sentenceCase("LISTEN TO ALI (O MY)", tall: [false, false, true, true, true]),
+                       "listen to Ali (O My)")
+    }
+
+    func testTiedReadingsAlwaysPickTheSameOne() {
+        let readings = ["What Hussain is", "What Hussatn is"].enumerated()
+            .map { Reading(time: Double($0), text: $1, confidence: 50) }
+        let results = Set((0..<20).map { _ in Subtitles.group(readings, fps: 1)[0].text })
+        XCTAssertEqual(results, ["What Hussatn is"])
+    }
 }

@@ -8,6 +8,7 @@ struct Line {
     var text: String
     var confidence: Double
     var x, y, h: Double
+    var tall: [Bool?] = [] // per word, for small-caps lettering
 }
 
 extension Subtitles {
@@ -24,7 +25,7 @@ extension Subtitles {
             found[row, default: []].append(line)
         }
         func score(_ row: Int) -> Int { (row - 1...row + 1).reduce(0) { $0 + (wordings[$1]?.count ?? 0) } }
-        guard let row = found.keys.max(by: { (score($0), found[$0]!.count) < (score($1), found[$1]!.count) })
+        guard let row = found.keys.max(by: { (score($0), found[$0]!.count, $0) < (score($1), found[$1]!.count, $1) })
         else { return { $0 } }
         let samples = found[row]!
         let y = samples.map(\.y).sorted()[samples.count / 2], h = samples.map(\.h).sorted()[samples.count / 2]
@@ -75,17 +76,21 @@ extension Subtitles {
         return !letters.isEmpty && letters.filter(\.isUppercase).count * 5 > letters.count * 4
     }
 
-    static func sentenceCase(_ text: String) -> String {
+    static let word = try! Regex(#"\p{L}+(?:['’]\p{L}+)*"#)
+
+    /// `tall` says, word by word, what the video's own lettering showed; unknown words follow the usual rules.
+    static func sentenceCase(_ text: String, tall: [Bool?] = []) -> String {
         let lower = text.lowercased()
         var result = "", copied = lower.startIndex
-        for match in lower.matches(of: #/\p{L}+(?:['’]\p{L}+)*/#) {
+        for (index, match) in lower.matches(of: word).enumerated() {
             let preceding = lower[..<match.range.lowerBound]
             let before = preceding.reversed().drop { " \"'“”‘’([".contains($0) }.first
-            let word = String(match.output)
+            let word = String(lower[match.range])
             let parts = word.split(separator: "'", maxSplits: 1).flatMap { $0.split(separator: "’", maxSplits: 1) }
             var cased = byLowercase[String(parts[0])].map { $0 + word.dropFirst(parts[0].count) } ?? word
             // A dot with nothing after it is an abbreviation ("a.s"), not the end of a sentence.
-            if before == nil || (".!?".contains(before!) && preceding.last != ".") || parts[0] == "i" {
+            let starts = before == nil || (".!?".contains(before!) && preceding.last != ".")
+            if (index < tall.count ? tall[index] : nil) ?? starts || parts[0] == "i" {
                 cased = cased.prefix(1).uppercased() + cased.dropFirst()
             }
             result += lower[copied..<match.range.lowerBound] + cased

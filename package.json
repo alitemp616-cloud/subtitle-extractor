@@ -1,6 +1,6 @@
 {
   "name": "subtitle-extractor",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Extract burned-in subtitles from YouTube videos using OCR",
   "author": "",
   "license": "MIT",
